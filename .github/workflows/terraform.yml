@@ -28,7 +28,7 @@ on:
       plan-role:
         description: Read Only Role Recommended For Plan
         required: true
-      apply-role:
+      APPLY_ROLE:
         description: Write Role But Not Destroy Role Recommended For Apply
         required: true
 
@@ -125,7 +125,7 @@ jobs:
           terraform_version: "1.17.2"
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ secrets.apply-role }} # role with WRITE ACCESS for apply
+          role-to-assume: ${{ secrets.APPLY_ROLE }} # role with WRITE ACCESS for apply
           aws-region: ${{ inputs.aws-region }}
       - name: Download tfplan
         uses: actions/download-artifact@v7
