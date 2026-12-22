@@ -103,7 +103,8 @@ jobs:
 
   apply:
     needs: plan
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' # only apply on merge to main or master
+    # only apply on merge to main or master
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
     environment: ${{ inputs.environment }} # approval gate, review plan as if it is same as in final artifact of PR (reviewer can use tool like diff if they want no difference in last artifact of PR and the artifact created by this merge)
     runs-on: ubuntu-latest
     defaults: 
