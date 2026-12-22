@@ -25,7 +25,7 @@ on:
         type: boolean
         default: false
     secrets:
-      plan-role:
+      PLAN_ROLE:
         description: Read Only Role Recommended For Plan
         required: true
       APPLY_ROLE:
@@ -86,7 +86,7 @@ jobs:
       - run: terraform init -backend=false -input=false && terraform validate
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ secrets.plan-role }} # READ-ONLY role for planning
+          role-to-assume: ${{ secrets.PLAN_ROLE }} # READ-ONLY role for planning
           aws-region: ${{ inputs.aws-region }}
       - run: terraform init -input=false
       # IF: use this if plan should not sit in runner logs
