@@ -1,0 +1,126 @@
+name: Terraform CI
+
+permissions: {}
+
+on:
+  workflow_call:
+    inputs:
+      aws-region:
+        description: AWS Region To Plan and Apply
+        required: true
+        type: string
+      environment:
+        description: Environment To Apply (Plan doesn't need it)
+        required: false
+        type: string
+        default: production
+    secrets:
+      plan-role:
+        description: Read Only Role Recommended For Plan
+        required: true
+      apply-role:
+        description: Write Role But Not Destroy Role Recommended For Apply
+        required: true
+
+concurrency:
+  group: terraform-${{ github.repository }} # only one caller per repo allowed at one time
+  cancel-in-progress: false
+
+# -------------------------------------------
+# Compliance for terraform
+# -------------------------------------------
+
+jobs:
+  pac:
+    name: PAC check for terraform
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # checkout
+      security-events: write # uploading sarif file
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run Checkov on terraform/
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: terraform/
+          framework: terraform
+          soft_fail: false
+          output_format: cli,sarif
+          output_file_path: console,results.sarif
+        
+      - name: Upload SARIF file
+        uses: github/codeql-action/upload-sarif@v4
+        if: success() || failure() # upload checkov results on either case
+        with:
+          sarif_file: results.sarif
+
+# -------------------------------------------
+# Terraform Plan
+# -------------------------------------------
+
+  plan:
+    runs-on: ubuntu-latest
+    needs: pac
+    defaults: 
+      run:
+        working-directory: terraform
+    permissions:
+      contents: read # checkout
+      id-token: write # getting odic token for aws
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.2"
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false && terraform validate
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.plan-role }} # READ-ONLY role for planning
+          aws-region: ${{ inputs.aws-region }}
+      - run: terraform init -input=false
+      # IF: use this if plan should not sit in runner logs
+      - run: terraform plan -out=tfplan -input=false -no-color > /dev/null 2>&1
+      # ELSE: use this if plan is not that sensitive and can sit in runner logs
+      # - run: terraform plan -out=tfplan -input=false -no-color
+      # if your plan is sensitive and only the key holder can view, you should encrypt it here before uploading
+      # Alternatively, you can upload plan to HTTPS endpoint where only users with required credentials can view for example: S3 object
+      - name: Upload tfplan
+        uses: actions/upload-artifact@v7
+        with:
+          name: tfplan
+          path: terraform/tfplan
+          retention-days: 1
+
+# -------------------------------------------
+# Terraform Apply
+# -------------------------------------------
+
+  apply:
+    needs: plan
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' # only apply on merge to main or master
+    environment: ${{ inputs.environment }} # approval gate, review plan as if it is same as in final artifact of PR (reviewer can use tool like diff if they want no difference in last artifact of PR and the artifact created by this merge)
+    runs-on: ubuntu-latest
+    defaults: 
+      run:
+        working-directory: terraform
+    permissions:
+      contents: read # checkout
+      id-token: write # getting odic token for aws
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.2"
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.apply-role }} # role with WRITE ACCESS for apply
+          aws-region: ${{ inputs.aws-region }}
+      - name: Download tfplan
+        uses: actions/download-artifact@v7
+        with:
+          name: tfplan # pattern
+          path: terraform # directory to download tfplan
+      - run: terraform init -input=false
+      - name: Terraform  Apply
+        run: terraform apply -input=false -no-color tfplan # is reviewed at approval gate
