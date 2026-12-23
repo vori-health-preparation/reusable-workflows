@@ -140,7 +140,7 @@ jobs:
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
       - name: Upload Debug File
         if: steps.plan.outputs.exit_code == '1' || failure()
-        uses: actions/upload-artifact@7
+        uses: actions/upload-artifact@v7
         with:
           name: debug-plan
           path: ${{ runner.temp }}/debugme"
