@@ -1,4 +1,4 @@
-name: Terraform CI
+name: Terraform Reusable CI
 
 permissions: {}
 
@@ -10,15 +10,24 @@ on:
         required: false
         type: string
         default: terraform
+      terraform-version:
+        description: Terraform Version
+        required: false
+        type: string
+        default: "1.17.3"
       aws-region:
         description: AWS Region To Plan and Apply
         required: true
         type: string
       environment:
-        description: Environment To Apply (Plan doesn't need it)
+        description: Environment To Apply
+        required: true
+        type: string
+      apply-branch:
+        description: Apply Branch Name (short name such as 'main')
         required: false
         type: string
-        default: production
+        default: main
       checkov-soft-fail:
         description: Continue Workflow When Checkov Finds Security Violations
         required: false
@@ -36,23 +45,57 @@ concurrency:
   group: terraform-${{ github.repository }} # only one caller per repo allowed at one time
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  TERRAFORM_ROOT_MODULE_DIR: ${{ inputs.terraform-dir }}/envs/${{ inputs.environment }}
+
+# -------------------------------------------
+# Input Validation
+# -------------------------------------------
+
+jobs:
+  check-inputs:
+    runs-on: ubuntu-latest
+    permissions: 
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check environment related dir and tfvars
+        run: |
+          ENV_DIR="${TERRAFORM_DIR}/envs/${ENVIRONMENT}"
+
+          if [[ ! -d "$TERRAFORM_ROOT_MODULE_DIR" ]]; then
+            echo "::error::$TERRAFORM_ROOT_MODULE_DIR doesn't exist. Organize terraform directory in the expected format."
+            exit 1
+          fi
+
+          if [[ ! -f "$TERRAFORM_ROOT_MODULE_DIR/terraform.tfvars" ]]; then
+            echo "::error::$TERRAFORM_ROOT_MODULE_DIR/terraform.tfvars doesn't exist. Create it, even if it's empty."
+            exit 1
+          fi
+
+          echo "Environment directory and terraform.tfvars validated successfully."
+
 # -------------------------------------------
 # Compliance for terraform
 # -------------------------------------------
 
-jobs:
   pac:
     name: PAC check for terraform
+    needs: check-inputs
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout
       security-events: write # uploading sarif file
     steps:
       - uses: actions/checkout@v7
-      - name: Run Checkov on terraform/
+      - name: Run Checkov on terraform
         uses: bridgecrewio/checkov-action@v12
         with:
-          directory: ${{ inputs.terraform-dir }}
+          directory: ${{ env.TERRAFORM_ROOT_MODULE_DIR }}
           framework: terraform
           soft_fail: ${{ inputs.checkov-soft-fail }}
           output_format: cli,sarif
@@ -73,33 +116,34 @@ jobs:
     needs: pac
     defaults: 
       run:
-        working-directory: ${{ inputs.terraform-dir }}
+        working-directory: ${{ env.TERRAFORM_ROOT_MODULE_DIR }}
     permissions:
       contents: read # checkout
       id-token: write # getting odic token for aws
+    outputs:
+      exit_code: ${{ steps.plan.outputs.exit_code }}
     steps:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@v4
         with:
-          terraform_version: "1.17.2"
+          terraform_version: ${{ inputs.terraform-version }}
       - run: terraform fmt -check -recursive
-      - run: terraform init -backend=false -input=false && terraform validate
+      - run: terraform init -input=false && terraform validate
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.PLAN_ROLE }} # READ-ONLY role for planning
           aws-region: ${{ inputs.aws-region }}
-      - run: terraform init -input=false
-      # IF: use this if plan should not sit in runner logs
-      - run: terraform plan -out=tfplan -input=false -no-color > /dev/null 2>&1
-      # ELSE: use this if plan is not that sensitive and can sit in runner logs
-      # - run: terraform plan -out=tfplan -input=false -no-color
-      # if your plan is sensitive and only the key holder can view, you should encrypt it here before uploading
-      # Alternatively, you can upload plan to HTTPS endpoint where only users with required credentials can view for example: S3 object
+      - name: Plan
+        id: plan
+        run: |
+          terraform plan -out="${{ runner.temp }}/tfplan" -input=false -no-color > /dev/null 2>&1
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
       - name: Upload tfplan
+        if: steps.plan.outputs.exit_code == '2' 
         uses: actions/upload-artifact@v7
         with:
           name: tfplan
-          path: ${{ inputs.terraform-dir }}/tfplan
+          path: ${{ runner.temp }}/tfplan
           retention-days: 1
 
 # -------------------------------------------
@@ -108,13 +152,15 @@ jobs:
 
   apply:
     needs: plan
-    # only apply on merge to main or master
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
-    environment: ${{ inputs.environment }} # approval gate, review plan as if it is same as in final artifact of PR (reviewer can use tool like diff if they want no difference in last artifact of PR and the artifact created by this merge)
+    if: >-
+      needs.plan.outputs.exit_code == '2' &&
+      !startsWith(github.event_name, 'pull_request') &&
+      github.ref == format('refs/heads/{0}', inputs.apply-branch)
+    environment: ${{ inputs.environment }}
     runs-on: ubuntu-latest
     defaults: 
       run:
-        working-directory: ${{ inputs.terraform-dir }}
+        working-directory: ${{ env.TERRAFORM_ROOT_MODULE_DIR }}
     permissions:
       contents: read # checkout
       id-token: write # getting odic token for aws
@@ -122,7 +168,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@v4
         with:
-          terraform_version: "1.17.2"
+          terraform_version: ${{ inputs.terraform-version }}
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.APPLY_ROLE }} # role with WRITE ACCESS for apply
@@ -131,7 +177,7 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: tfplan # pattern
-          path: ${{ inputs.terraform-dir }} # directory to download tfplan
+          path: ${{ runner.temp }} # directory to download tfplan
       - run: terraform init -input=false
-      - name: Terraform  Apply
-        run: terraform apply -input=false -no-color tfplan # is reviewed at approval gate
+      - name: Terraform Apply
+        run: terraform apply -input=false -no-color "${{ runner.temp }}/tfplan" # is reviewed at approval gate
