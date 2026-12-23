@@ -146,7 +146,12 @@ jobs:
           path: "${{ runner.temp }}/debugme"
           retention-days: 1
       - name: Upload tfplan
-        if: steps.plan.outputs.exit_code == '2' 
+        if: >-
+          steps.plan.outputs.exit_code == '2' &&
+          (
+            github.event_name == 'pull_request' ||
+            github.ref == format('refs/heads/{0}', inputs.apply-branch)
+          )
         uses: actions/upload-artifact@v7
         with:
           name: tfplan
