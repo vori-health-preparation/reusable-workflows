@@ -121,7 +121,7 @@ jobs:
       contents: read # checkout
       id-token: write # getting odic token for aws
     outputs:
-      exit_code: ${{ steps.plan.outputs.exit_code }}
+      exitcode: ${{ steps.plan.outputs.exitcode }} # because terraform wrapper by setup terraform exposes this output 
     steps:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@v4
@@ -137,7 +137,6 @@ jobs:
         id: plan
         run: |
           terraform plan -out="${{ runner.temp }}/tfplan" -detailed-exitcode -input=false -no-color > "${{ runner.temp }}/debugme" 2>&1
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
       - name: Upload Debug File
         if: steps.plan.outputs.exit_code == '1' || failure()
         uses: actions/upload-artifact@v7
@@ -147,7 +146,7 @@ jobs:
           retention-days: 1
       - name: Upload tfplan
         if: >-
-          steps.plan.outputs.exit_code == '2' &&
+          steps.plan.outputs.exitcode == '2' &&
           (
             github.event_name == 'pull_request' ||
             github.ref == format('refs/heads/{0}', inputs.apply-branch)
@@ -165,7 +164,7 @@ jobs:
   apply:
     needs: plan
     if: >-
-      needs.plan.outputs.exit_code == '2' &&
+      needs.plan.outputs.exitcode == '2' &&
       !startsWith(github.event_name, 'pull_request') &&
       github.ref == format('refs/heads/{0}', inputs.apply-branch)
     environment: ${{ inputs.environment }}
