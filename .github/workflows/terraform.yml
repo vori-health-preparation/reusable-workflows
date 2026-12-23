@@ -128,11 +128,11 @@ jobs:
         with:
           terraform_version: ${{ inputs.terraform-version }}
       - run: terraform fmt -check -recursive
-      - run: terraform init -input=false && terraform validate
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.PLAN_ROLE }} # READ-ONLY role for planning
           aws-region: ${{ inputs.aws-region }}
+      - run: terraform init -input=false && terraform validate
       - name: Plan
         id: plan
         run: |
