@@ -128,6 +128,9 @@ jobs:
         with:
           terraform_version: ${{ inputs.terraform-version }}
       - run: terraform fmt -check -recursive
+      - name: Show OIDC claims
+        run: |
+          curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r '.value' | cut -d '.' -f2 | base64 -d 2>/dev/null | jq -r '.sub'
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.PLAN_ROLE }} # READ-ONLY role for planning
