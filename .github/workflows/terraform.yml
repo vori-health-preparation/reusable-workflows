@@ -136,7 +136,7 @@ jobs:
       - name: Plan
         id: plan
         run: |
-          terraform plan -out="${{ runner.temp }}/tfplan" -input=false -no-color > ${{ runner.temp }}/debugme" 2>&1
+          terraform plan -out="${{ runner.temp }}/tfplan" -input=false -no-color > "${{ runner.temp }}/debugme" 2>&1
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
       - name: Upload Debug File
         if: steps.plan.outputs.exit_code == '1' || failure()
